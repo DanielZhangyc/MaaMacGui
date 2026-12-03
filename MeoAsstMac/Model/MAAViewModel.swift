@@ -93,6 +93,14 @@ import SwiftUI
 
     @AppStorage("MAAConnectionAddress") var connectionAddress = "127.0.0.1:5555"
 
+    @AppStorage("MAAFineWineAddress") var fineWineAddress = "auto"
+
+    @AppStorage("MAAFineWineSockDir") var fineWineSockDir = ""
+
+    @AppStorage("MAAFineWineProcessName") var fineWineProcessName = "Arknights.exe"
+
+    @AppStorage("MAAFineWineCapture1x") var fineWineCapture1x = false
+
     @AppStorage("MAAUseGzip") var useGzip = false
 
     @AppStorage("MAAUseAdbLite") var useAdbLite = true
@@ -102,7 +110,7 @@ import SwiftUI
     @AppStorage("MAATouchMode") var touchMode = MaaTouchMode.maatouch {
         didSet {
             guard touchMode != oldValue else { return }
-            if touchMode == .MacPlayTools || oldValue == .MacPlayTools {
+            if Self.platformDiffSubdirectory(for: touchMode) != Self.platformDiffSubdirectory(for: oldValue) {
                 Task { try await loadResource(channel: clientChannel) }
             }
         }
@@ -222,21 +230,37 @@ extension MAAViewModel {
             if toolsMode == .MacSCK {
                 logInfo("运行过程中，请勿将游戏设置为全屏幕、最小化，或移动窗口至其他显示器")
             }
+        } else if touchMode == .FineWine {
+            if !CGPreflightScreenCaptureAccess() {
+                logError("未开启屏幕录制权限，请前往“系统设置” > “隐私与安全性” > “录屏与系统录音”允许MAA访问")
+            }
+            logInfo("FineWine 后台模式运行过程中，请保持游戏窗口位于当前桌面空间且未最小化（可被其他窗口遮挡）")
         }
 
+        let connectAdbPath: String
+        let connectAddress: String
         let connectionProfile: String
-        switch (touchMode, toolsMode, useGzip) {
-        case (.MacPlayTools, .MacSCK, _):
-            connectionProfile = "MacSCK"
-        case (.MacPlayTools, .BGR, _):
-            connectionProfile = "MacBGR"
-        case (_, _, true):
-            connectionProfile = "Compatible"
-        default:
-            connectionProfile = "CompatMac"
+        if touchMode == .FineWine {
+            connectAdbPath = ""
+            let trimmedAddr = fineWineAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+            connectAddress = trimmedAddr.isEmpty ? "auto" : trimmedAddr
+            connectionProfile = fineWineConnectConfig
+        } else {
+            connectAdbPath = adbPath
+            connectAddress = connectionAddress
+            switch (touchMode, toolsMode, useGzip) {
+            case (.MacPlayTools, .MacSCK, _):
+                connectionProfile = "MacSCK"
+            case (.MacPlayTools, .BGR, _):
+                connectionProfile = "MacBGR"
+            case (_, _, true):
+                connectionProfile = "Compatible"
+            default:
+                connectionProfile = "CompatMac"
+            }
         }
 
-        try await handle?.connect(adbPath: adbPath, address: connectionAddress, profile: connectionProfile)
+        try await handle?.connect(adbPath: connectAdbPath, address: connectAddress, profile: connectionProfile)
         logTrace("Running")
     }
 
@@ -293,20 +317,35 @@ extension MAAViewModel {
         }
     }
 
+    private static func platformDiffSubdirectory(for mode: MaaTouchMode) -> String? {
+        switch mode {
+        case .MacPlayTools:
+            "iOS"
+        case .FineWine:
+            "PC"
+        default:
+            nil
+        }
+    }
+
+    private func loadPlatformDiffResource(at baseURL: URL) async throws {
+        guard let platformDiff = Self.platformDiffSubdirectory(for: touchMode) else {
+            return
+        }
+        let platformResource = baseURL.appendingPathComponent("resource")
+            .appendingPathComponent("platform_diff")
+            .appendingPathComponent(platformDiff)
+        if FileManager.default.fileExists(atPath: platformResource.appendingPathComponent("resource").path) {
+            try await MAAProvider.shared.loadResource(path: platformResource.path)
+        }
+    }
+
     /// Core process to load resources at url.
     ///
     /// Should be called by `loadResource(url:channel:)`.
     private func loadResource(url: URL) async throws {
         try await MAAProvider.shared.loadResource(path: url.path)
-
-        if touchMode == .MacPlayTools {
-            let platformResource = url.appendingPathComponent("resource")
-                .appendingPathComponent("platform_diff")
-                .appendingPathComponent("iOS")
-            if FileManager.default.fileExists(atPath: platformResource.path) {
-                try await MAAProvider.shared.loadResource(path: platformResource.path)
-            }
-        }
+        try await loadPlatformDiffResource(at: url)
     }
 
     /// Fetches OTA resources for the specified channel.
@@ -365,6 +404,12 @@ extension MAAViewModel {
             try await fetchOTAResource(channel: channel)
             let cachedBaseURL = documentsDirectory.appendingPathComponent("cache")
             try await loadResource(url: cachedBaseURL, channel: channel)
+            // Re-apply platform_diff overlay (PC/iOS) after OTA base cache if cache lacks its own diff.
+            if preferUser {
+                try await loadPlatformDiffResource(at: documentsDirectory)
+            } else if let bundledURL = Bundle.main.resourceURL {
+                try await loadPlatformDiffResource(at: bundledURL)
+            }
         } catch {
             logError("关卡数据获取失败: \(error.localizedDescription)")
         }
@@ -416,10 +461,39 @@ extension MAAViewModel {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
     }
 
+    private var fineWineConnectConfig: String {
+        var payload: [String: Any] = [:]
+        let trimmedDir = fineWineSockDir.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedDir.isEmpty {
+            payload["sock_dir"] = trimmedDir
+        } else if let envDir = ProcessInfo.processInfo.environment["FINEWINE_AUTOMATION_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !envDir.isEmpty
+        {
+            payload["sock_dir"] = envDir
+        } else {
+            payload["sock_dir"] = "/tmp/fw-\(getuid())"
+        }
+        let trimmedProc = fineWineProcessName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedProc.isEmpty {
+            payload["process_name"] = trimmedProc
+        }
+        if fineWineCapture1x {
+            payload["capture_1x"] = true
+        }
+        guard !payload.isEmpty,
+            let data = try? JSONSerialization.data(withJSONObject: payload),
+            let json = String(data: data, encoding: .utf8)
+        else {
+            return "{}"
+        }
+        return json
+    }
+
     private var instanceOptions: MAAInstanceOptions {
         [
             .TouchMode: touchMode.rawValue,
-            .AdbLiteEnabled: (touchMode != .MacPlayTools && useAdbLite) ? "1" : "0",
+            .AdbLiteEnabled: (touchMode != .MacPlayTools && touchMode != .FineWine && useAdbLite) ? "1" : "0",
         ]
     }
 

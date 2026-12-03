@@ -9,6 +9,7 @@ import SwiftUI
 
 struct ConnectionSettingsView: View {
     @EnvironmentObject private var viewModel: MAAViewModel
+    @State private var showFineWineAdvanced = false
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -21,11 +22,16 @@ struct ConnectionSettingsView: View {
             if viewModel.touchMode == .MacPlayTools {
                 Text("PlayTools 的使用请参考[文档](https://maa.plus/docs/zh-cn/manual/device/macos.html)。")
                     .font(.caption).foregroundStyle(.secondary)
+            } else if viewModel.touchMode == .FineWine {
+                Text("使用 Pinion「挂脚本」模式启动明日方舟后即可直接连接，无需配置 ADB。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
-            HStack {
-                Text("连接地址")
-                TextField("", text: $viewModel.connectionAddress)
+            if viewModel.touchMode != .FineWine {
+                HStack {
+                    Text("连接地址")
+                    TextField("", text: $viewModel.connectionAddress)
+                }
             }
 
             Divider()
@@ -38,20 +44,30 @@ struct ConnectionSettingsView: View {
                 }
 
                 if viewModel.toolsMode == .MacSCK {
-                    if CGPreflightScreenCaptureAccess() {
-                        Text("✅ 屏幕录制权限已开启")
-                    } else {
-                        Text("⚠️ 屏幕录制权限未开启")
-                        Button("打开录屏权限设置") {
-                            if CGRequestScreenCaptureAccess() {
-                                return
-                            }
-                            if let url = systemScreenCapturePreferenceURL {
-                                NSWorkspace.shared.open(url)
-                            }
-                        }
-                    }
+                    screenCapturePermissionView
                 }
+            } else if viewModel.touchMode == .FineWine {
+                screenCapturePermissionView
+
+                DisclosureGroup("高级选项", isExpanded: $showFineWineAdvanced) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("连接目标")
+                            TextField("auto", text: $viewModel.fineWineAddress)
+                        }
+                        HStack {
+                            Text("自动化目录")
+                            TextField("留空自动使用 /tmp/fw-\(getuid())", text: $viewModel.fineWineSockDir)
+                        }
+                        HStack {
+                            Text("目标进程名")
+                            TextField("Arknights.exe", text: $viewModel.fineWineProcessName)
+                        }
+                        Toggle("非 Retina 1x 截图", isOn: $viewModel.fineWineCapture1x)
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(.top, 4)
             } else {
                 Toggle(isOn: $viewModel.useGzip) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -72,6 +88,23 @@ struct ConnectionSettingsView: View {
         }
         .padding()
     }
+
+    @ViewBuilder
+    private var screenCapturePermissionView: some View {
+        if CGPreflightScreenCaptureAccess() {
+            Text("✅ 屏幕录制权限已开启")
+        } else {
+            Text("⚠️ 屏幕录制权限未开启")
+            Button("打开录屏权限设置") {
+                if CGRequestScreenCaptureAccess() {
+                    return
+                }
+                if let url = systemScreenCapturePreferenceURL {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+        }
+    }
 }
 
 struct ConnectionSettingsView_Previews: PreviewProvider {
@@ -86,6 +119,7 @@ enum MaaTouchMode: String, CaseIterable {
     case minitouch
     case maatouch
     case MacPlayTools
+    case FineWine
 }
 
 enum MaaToolsMode: String, CaseIterable {
