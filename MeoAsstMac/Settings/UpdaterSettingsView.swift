@@ -26,18 +26,9 @@ struct UpdaterSettingsView: View {
 
     var body: some View {
         Form {
-            Toggle("接收开发版更新", isOn: $useBetaChannel)
-
-            Toggle("自动检查更新", isOn: $automaticallyChecksForUpdates)
-                .onChange(of: automaticallyChecksForUpdates) {
-                    updater.automaticallyChecksForUpdates = $1
-                }
-
-            Toggle("自动下载更新", isOn: $automaticallyDownloadsUpdates)
-                .disabled(!automaticallyChecksForUpdates)
-                .onChange(of: automaticallyDownloadsUpdates) {
-                    updater.automaticallyDownloadsUpdates = $1
-                }
+            Text("FineWine 适配版已禁用应用内自动更新（避免覆盖回官方原版），请前往 GitHub Releases 获取新版本；下方资源热更新仍可正常使用。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             Divider()
 

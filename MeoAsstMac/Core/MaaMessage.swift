@@ -182,15 +182,27 @@ extension MAAViewModel {
         case "FastestWayToScreencap":
             // TODO: (ConnectionState) Store the selected screencap method and its summary.
             // TODO: (Tooltip) Show alternative screencap methods and costs.
-            guard let cost: Int = try? details["details"]["cost"],
-                let method: String = try? details["details"]["method"]
-            else {
+            guard let method: String = try? details["details"]["method"] else {
                 return
             }
-            if cost > 400 {
-                logWarn(.fastestWayToScreencap(cost: cost, method: method))
-            } else {
-                logTrace(.fastestWayToScreencap(cost: cost, method: method))
+            let costMs: Double? =
+                (try? details["details"]["cost_ms"] as Double)
+                ?? (try? details["details"]["cost_ms"] as Int).map(Double.init)
+            if method == "FineWineSCK", let costMs {
+                let formatted = String(format: "%.2f", costMs)
+                let message = String(localized: .fastestWayToScreencap(cost: 0, method: method))
+                    .replacingOccurrences(of: "0ms", with: "\(formatted)ms")
+                if costMs > 400 {
+                    logWarn(verbatim: message)
+                } else {
+                    logTrace(verbatim: message)
+                }
+            } else if let cost: Int = try? details["details"]["cost"] {
+                if cost > 400 {
+                    logWarn(.fastestWayToScreencap(cost: cost, method: method))
+                } else {
+                    logTrace(.fastestWayToScreencap(cost: cost, method: method))
+                }
             }
 
         case "ScreencapCost":
@@ -244,6 +256,17 @@ extension MAAViewModel {
 
         case "UnsupportedPlayTools":
             logError("不支持此版本PlayCover")
+
+        case "ScreenCapturePermissionDenied":
+            logError("未开启屏幕录制权限，请前往“系统设置” > “隐私与安全性” > “录屏与系统录音”允许MAA访问")
+
+        case "WindowMinimized":
+            logError("目标游戏窗口已最小化或不可见，请恢复窗口后重试")
+
+        case "ConnectFailed":
+            if let why: String = try? details["why"], !why.isEmpty {
+                logError("连接失败：\(why)")
+            }
 
         default:
             break

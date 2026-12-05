@@ -9,68 +9,107 @@ import SwiftUI
 
 struct ConnectionSettingsView: View {
     @EnvironmentObject private var viewModel: MAAViewModel
+    @State private var showFineWineAdvanced = false
 
     var body: some View {
-        VStack(alignment: .leading) {
-            Picker("触控模式", selection: $viewModel.touchMode.animation()) {
-                ForEach(MaaTouchMode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue)
-                }
-            }
-
-            if viewModel.touchMode == .MacPlayTools {
-                Text("PlayTools 的使用请参考[文档](https://maa.plus/docs/zh-cn/manual/device/macos.html)。")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            HStack {
-                Text("连接地址")
-                TextField("", text: $viewModel.connectionAddress)
-            }
-
-            Divider()
-
-            if viewModel.touchMode == .MacPlayTools {
-                Picker("截图模式", selection: $viewModel.toolsMode.animation()) {
-                    ForEach(MaaToolsMode.allCases, id: \.self) { mode in
-                        Text(mode.description)
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("触控模式", selection: $viewModel.touchMode.animation()) {
+                    ForEach(MaaTouchMode.allCases, id: \.self) { mode in
+                        Text(mode.rawValue)
                     }
                 }
 
-                if viewModel.toolsMode == .MacSCK {
-                    if CGPreflightScreenCaptureAccess() {
-                        Text("✅ 屏幕录制权限已开启")
-                    } else {
-                        Text("⚠️ 屏幕录制权限未开启")
-                        Button("打开录屏权限设置") {
-                            if CGRequestScreenCaptureAccess() {
-                                return
+                if viewModel.touchMode == .MacPlayTools {
+                    Text("PlayTools 的使用请参考[文档](https://maa.plus/docs/zh-cn/manual/device/macos.html)。")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if viewModel.touchMode == .FineWine {
+                    Text("使用 Pinion 的 MAA 模式启动明日方舟后即可直接连接，无需配置 ADB。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                if viewModel.touchMode != .FineWine {
+                    HStack {
+                        Text("连接地址")
+                        TextField("", text: $viewModel.connectionAddress)
+                    }
+                }
+
+                Divider()
+
+                if viewModel.touchMode == .MacPlayTools {
+                    Picker("截图模式", selection: $viewModel.toolsMode.animation()) {
+                        ForEach(MaaToolsMode.allCases, id: \.self) { mode in
+                            Text(mode.description)
+                        }
+                    }
+
+                    if viewModel.toolsMode == .MacSCK {
+                        screenCapturePermissionView
+                    }
+                } else if viewModel.touchMode == .FineWine {
+                    screenCapturePermissionView
+
+                    DisclosureGroup("高级选项", isExpanded: $showFineWineAdvanced) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("连接目标")
+                                TextField("auto", text: $viewModel.fineWineAddress)
                             }
-                            if let url = systemScreenCapturePreferenceURL {
-                                NSWorkspace.shared.open(url)
+                            HStack {
+                                Text("自动化目录")
+                                TextField("留空自动使用 /tmp/fw-\(getuid())", text: $viewModel.fineWineSockDir)
                             }
+                            HStack {
+                                Text("目标进程名")
+                                TextField("Arknights.exe", text: $viewModel.fineWineProcessName)
+                            }
+                            Toggle("非 Retina 1x 截图", isOn: $viewModel.fineWineCapture1x)
+                        }
+                        .padding(.top, 6)
+                    }
+                } else {
+                    Toggle(isOn: $viewModel.useGzip) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("允许使用 Gzip")
+                            Text("如果出现内存泄漏请尝试关闭此功能。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Toggle(isOn: $viewModel.useAdbLite) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("使用 adb-lite 连接")
+                            Text("实验性功能，理论性能更好。")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
-            } else {
-                Toggle(isOn: $viewModel.useGzip) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("允许使用 Gzip")
-                        Text("如果出现内存泄漏请尝试关闭此功能。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .frame(
+            minHeight: (viewModel.touchMode == .FineWine && showFineWineAdvanced) ? 360 : 240,
+            alignment: .topLeading
+        )
+    }
 
-                Toggle(isOn: $viewModel.useAdbLite) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("使用 adb-lite 连接")
-                        Text("实验性功能，理论性能更好。")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+    @ViewBuilder
+    private var screenCapturePermissionView: some View {
+        if CGPreflightScreenCaptureAccess() {
+            Text("✅ 屏幕录制权限已开启")
+        } else {
+            Text("⚠️ 屏幕录制权限未开启")
+            Button("打开录屏权限设置") {
+                if CGRequestScreenCaptureAccess() {
+                    return
+                }
+                if let url = systemScreenCapturePreferenceURL {
+                    NSWorkspace.shared.open(url)
                 }
             }
         }
-        .padding()
     }
 }
 
@@ -86,6 +125,7 @@ enum MaaTouchMode: String, CaseIterable {
     case minitouch
     case maatouch
     case MacPlayTools
+    case FineWine
 }
 
 enum MaaToolsMode: String, CaseIterable {
