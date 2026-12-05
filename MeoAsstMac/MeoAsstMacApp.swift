@@ -22,12 +22,8 @@ struct MeoAsstMacApp: App {
         let newModel = NewViewModel(parent: viewModel)
         _appViewModel = StateObject(wrappedValue: viewModel)
         _newViewModel = State(wrappedValue: newModel)
-        #if DEBUG
-        let isRelease = false
-        #else
-        let isRelease = true
-        #endif
-        updaterController = .init(startingUpdater: isRelease, updaterDelegate: updaterDelegate, userDriverDelegate: nil)
+        // FineWine fork disables upstream Sparkle auto-update to avoid overwriting with stock upstream builds.
+        updaterController = .init(startingUpdater: false, updaterDelegate: updaterDelegate, userDriverDelegate: nil)
         appDelegate.beforeTermination = {
             await newModel.waitLogStoreToFinish()
         }
@@ -76,8 +72,9 @@ struct MeoAsstMacApp: App {
                     }
             }
             .environmentObject(appViewModel)
-            .frame(maxWidth: 360, minHeight: 240)
+            .frame(width: 380)
         }
+        .windowResizability(.contentSize)
     }
 }
 
