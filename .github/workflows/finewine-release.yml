@@ -1,0 +1,61 @@
+name: FineWine macOS arm64 Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. finewine-v5.0.0)'
+        required: true
+        type: string
+      maacore_tag:
+        description: 'Optional MaaCore release tag from DanielZhangyc/MaaAssistantArknights (defaults to latest)'
+        required: false
+        type: string
+  push:
+    tags:
+      - 'finewine-*'
+      - '*-finewine*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-maa-app:
+    runs-on: macos-15
+    steps:
+      - name: Checkout MaaMacGui
+        uses: actions/checkout@v4
+        with:
+          path: MaaMacGui
+
+      - name: Download MaaCore FineWine artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p MaaAssistantArknights
+          if [ -n "${{ inputs.maacore_tag }}" ]; then
+            gh release download "${{ inputs.maacore_tag }}" --repo DanielZhangyc/MaaAssistantArknights --pattern "MaaCore-*-macos-arm64.tar.gz" -O maacore.tar.gz
+          else
+            gh release download --repo DanielZhangyc/MaaAssistantArknights --pattern "MaaCore-*-macos-arm64.tar.gz" -O maacore.tar.gz
+          fi
+          tar -xzf maacore.tar.gz -C MaaAssistantArknights
+          ln -s "$GITHUB_WORKSPACE/MaaAssistantArknights/install-arm64/resource" "$GITHUB_WORKSPACE/MaaAssistantArknights/resource"
+
+      - name: Build Release MAA.app
+        run: |
+          CONFIGURATION=Release MAA_ROOT="$GITHUB_WORKSPACE/MaaAssistantArknights" \
+            MaaMacGui/scripts/build_finewine.zsh build
+          codesign --verify --deep --strict MaaMacGui/DerivedData/Build/Products/Release/MAA.app
+
+      - name: Package & Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          ASSET="MAA-${TAG}-macos-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent \
+            MaaMacGui/DerivedData/Build/Products/Release/MAA.app "$ASSET"
+          gh release create "$TAG" "$ASSET" \
+            --title "MAA ${TAG} (macOS arm64 FineWine)" \
+            --notes "macOS Apple Silicon MAA.app with FineWine background automation support (simplified UI, Sparkle upstream overwrite disabled, resource OTA intact)." \
+            || gh release upload "$TAG" "$ASSET" --clobber
