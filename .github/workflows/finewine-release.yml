@@ -1,0 +1,132 @@
+name: FineWine macOS arm64 Release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. finewine-v6.23.3)'
+        required: true
+        type: string
+      maacore_tag:
+        description: 'Optional MaaCore release tag from DanielZhangyc/MaaAssistantArknights (defaults to latest)'
+        required: false
+        type: string
+      ref:
+        description: 'Git ref or commit SHA to build'
+        required: false
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. finewine-v6.23.3)'
+        required: true
+        type: string
+      maacore_tag:
+        description: 'Optional MaaCore release tag from DanielZhangyc/MaaAssistantArknights (defaults to latest)'
+        required: false
+        type: string
+      ref:
+        description: 'Optional Git ref or commit SHA to build (defaults to triggering ref)'
+        required: false
+        type: string
+  push:
+    tags:
+      - 'finewine-*'
+      - '*-finewine*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: finewine-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-maa-app:
+    runs-on: macos-26
+    steps:
+      - name: Checkout MaaMacGui
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          path: MaaMacGui
+
+      - name: Download MaaCore FineWine artifacts
+        id: maacore
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          MAACORE_TAG="${{ inputs.maacore_tag }}"
+          if [ -z "$MAACORE_TAG" ]; then
+            MAACORE_TAG="$(gh release view --repo DanielZhangyc/MaaAssistantArknights --json tagName --jq '.tagName')"
+          fi
+          echo "Using MaaCore release: ${MAACORE_TAG}"
+          mkdir -p MaaAssistantArknights
+          gh release download "$MAACORE_TAG" \
+            --repo DanielZhangyc/MaaAssistantArknights \
+            --pattern "MaaCore-*-macos-arm64.tar.gz" \
+            -O maacore.tar.gz
+          tar -xzf maacore.tar.gz -C MaaAssistantArknights
+          rm -rf "$GITHUB_WORKSPACE/MaaAssistantArknights/resource"
+          mv "$GITHUB_WORKSPACE/MaaAssistantArknights/install-arm64/resource" "$GITHUB_WORKSPACE/MaaAssistantArknights/resource"
+          echo "tag=${MAACORE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Set App Version
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#finewine-}"
+          VER="${VER#v}"
+          if [[ "$VER" =~ ^[0-9]+(\.[0-9]+){1,2} ]]; then
+            SHORT_VER="${BASH_REMATCH[0]}"
+            sed -i '' "s/^MARKETING_VERSION = .*/MARKETING_VERSION = ${SHORT_VER}/" MaaMacGui/Version.xcconfig
+            echo "Set MARKETING_VERSION = ${SHORT_VER}"
+          fi
+
+      - name: Build Release MAA.app
+        run: |
+          set -euo pipefail
+          CONFIGURATION=Release MAA_ROOT="$GITHUB_WORKSPACE/MaaAssistantArknights" \
+            MaaMacGui/scripts/build_finewine.zsh build
+          APP="MaaMacGui/DerivedData/Build/Products/Release/MAA.app"
+          test ! -L "$APP/Contents/Resources/resource"
+          test -d "$APP/Contents/Resources/resource/platform_diff/PC/resource"
+          codesign --verify --deep --strict "$APP"
+
+      - name: Package & Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          MAACORE_TAG="${{ steps.maacore.outputs.tag }}"
+          TARGET_COMMIT="$(git -C MaaMacGui rev-parse HEAD)"
+          ASSET="MAA-${TAG}-macos-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent \
+            MaaMacGui/DerivedData/Build/Products/Release/MAA.app "$ASSET"
+
+          TITLE="MAA ${TAG} (macOS arm64 FineWine)"
+          NOTES=$(cat <<EOF
+          macOS Apple Silicon \`MAA.app\` with FineWine background automation support (simplified UI, Sparkle upstream overwrite disabled, resource OTA intact).
+
+          - Paired MaaCore release: [\`${MAACORE_TAG}\`](https://github.com/DanielZhangyc/MaaAssistantArknights/releases/tag/${MAACORE_TAG})
+
+          <!-- finewine-commit: ${TARGET_COMMIT} -->
+          <!-- finewine-maacore: ${MAACORE_TAG} -->
+          EOF
+          )
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/${TAG}" \
+              -f sha="$TARGET_COMMIT" -F force=true >/dev/null 2>&1 || true
+            gh release upload "$TAG" "$ASSET" --repo "${{ github.repository }}" --clobber
+            gh release edit "$TAG" --repo "${{ github.repository }}" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$ASSET" \
+              --repo "${{ github.repository }}" \
+              --target "$TARGET_COMMIT" \
+              --title "$TITLE" \
+              --notes "$NOTES"
+          fi
